@@ -151,7 +151,8 @@ def _serialize(document: Document) -> bytes:
     return raw
 
 
-def apply_patch(plan: Plan, xsd: str | Path | None = None) -> PatchResult:
+def prepare_patch(plan: Plan, xsd: str | Path | None = None) -> tuple[Dataset, set[Path], dict]:
+    """Build and validate the exact output without modifying either input."""
     if not plan.valid:
         raise PatcherError("Preflight blocked: resolve all errors, conflicts and unsupported items")
     if not plan.operations:
@@ -242,4 +243,9 @@ def apply_patch(plan: Plan, xsd: str | Path | None = None) -> PatchResult:
         "unrelated_content_preserved": True,
         "second_scan_add": repeat.summary["ADD"],
     }
+    return serialized, changed, report
+
+
+def apply_patch(plan: Plan, xsd: str | Path | None = None) -> PatchResult:
+    serialized, changed, report = prepare_patch(plan, xsd)
     return commit_changes(plan, serialized, changed, report)
