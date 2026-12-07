@@ -10,6 +10,8 @@ from uuid import UUID
 
 from lxml import etree as ET
 
+from paths import is_within
+
 NS = "http://autosar.org/schema/r4.0"
 XSI = "http://www.w3.org/2001/XMLSchema-instance"
 
@@ -153,7 +155,7 @@ class Dataset:
             if not files:
                 result.errors.append(f"No .arxml files in {result.folder}")
             for path in files:
-                if path.is_symlink() or not path.resolve().is_relative_to(result.folder):
+                if path.is_symlink() or not is_within(path.resolve(), result.folder):
                     result.errors.append(f"Linked ARXML is not supported: {path}")
                     continue
                 result._parse(path.relative_to(result.folder), path.read_bytes())

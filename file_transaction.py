@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from arxml_parser import Dataset, PatcherError
+from paths import is_within
 
 
 @dataclass(frozen=True)
@@ -93,7 +94,8 @@ def _write_state(path: Path, snapshot: FileState) -> None:
     replace_file(path, snapshot.data)
     path.chmod(snapshot.mode)
     if snapshot.mtime_ns is not None:
-        os.utime(path, ns=(snapshot.atime_ns, snapshot.mtime_ns))
+        atime = snapshot.atime_ns if snapshot.atime_ns is not None else snapshot.mtime_ns
+        os.utime(path, ns=(atime, snapshot.mtime_ns))
     if not _matches(_snapshot(path), snapshot):
         raise PatcherError(f"Written contents or modification time could not be verified: {path}")
 
@@ -214,7 +216,7 @@ def _transition(result: PatchResult, targets: dict[Path, FileState], state: str,
 
 def commit_changes(plan, validated: Dataset, changed: set[Path], report: dict) -> PatchResult:
     master, source = plan.master.folder, plan.source.folder
-    if master.is_relative_to(source) or source.is_relative_to(master):
+    if is_within(master, source) or is_within(source, master):
         raise PatcherError("Master and Source must be separate folders with no nesting")
     result = PatchResult(master, source, (), {}, {}, report)
     with _master_lock(master, result):
