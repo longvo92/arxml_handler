@@ -205,6 +205,10 @@ python -m ruff format --check .
 .\build.bat
 ```
 
+Core modules must stay Python 3.8-compatible (no `Path.is_relative_to`,
+`str.removeprefix`/`removesuffix`; use `paths.is_within`) because CodeGen Studio
+vendors them and runs on 3.8. `tests/test_py38_compat.py` enforces this.
+
 `build.bat` runs tests and lint before producing `dist/AUTOSAR-SR-Patcher.exe`
 with PyInstaller. Tk tests need a working graphical desktop and skip if no
 display is available. Standard automated fixtures cover TC01–TC20, both R/P

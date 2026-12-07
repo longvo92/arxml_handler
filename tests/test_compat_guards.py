@@ -1,7 +1,8 @@
 """Guards ported from the CodeGen Studio vendored copy: Python 3.8 paths and None handling."""
 
 import stat
-from pathlib import Path
+import sys
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import pytest
 from lxml import etree as ET
@@ -20,6 +21,38 @@ def test_is_within_matches_containment_and_equality(tmp_path):
     # Lexical, not string-prefix, containment.
     assert not is_within(tmp_path / "master2", folder)
     assert not is_within(Path("a") / "b", Path("c"))
+
+
+def test_is_within_accepts_str_arguments(tmp_path):
+    folder = tmp_path / "master"
+    assert is_within(str(folder / "a.arxml"), str(folder))
+    assert is_within(folder / "a.arxml", str(folder))
+    assert is_within(str(folder), folder)
+    assert not is_within(str(tmp_path / "master2"), str(folder))
+
+
+@pytest.mark.skipif(sys.version_info < (3, 9), reason="Path.is_relative_to needs Python 3.9")
+@pytest.mark.parametrize(
+    "path,root",
+    [
+        (PurePosixPath("/a/b"), PurePosixPath("/a/b")),
+        (PurePosixPath("/a/b/c/d.arxml"), PurePosixPath("/a/b")),
+        (PurePosixPath("/a"), PurePosixPath("/a/b")),
+        (PurePosixPath("/a/bc"), PurePosixPath("/a/b")),
+        (PurePosixPath("/a/b/../c"), PurePosixPath("/a/b")),
+        (PurePosixPath("/a/b/../b/c"), PurePosixPath("/a/b")),
+        (PurePosixPath("a/b"), PurePosixPath("/a")),
+        (PurePosixPath("/a/b"), PurePosixPath("a")),
+        (PurePosixPath("a/b"), PurePosixPath("a")),
+        (PurePosixPath("/A/b"), PurePosixPath("/a")),
+        (PureWindowsPath("C:/Data/Master/x.arxml"), PureWindowsPath("c:/data/master")),
+        (PureWindowsPath("C:/Data/Master2"), PureWindowsPath("c:/data/master")),
+        (PureWindowsPath("D:/Data/Master"), PureWindowsPath("C:/Data/Master")),
+        (PureWindowsPath("Data/Master"), PureWindowsPath("C:/Data")),
+    ],
+)
+def test_is_within_matches_is_relative_to(path, root):
+    assert is_within(path, root) == path.is_relative_to(root)
 
 
 def test_write_state_without_atime_falls_back_to_mtime(tmp_path):
@@ -59,6 +92,7 @@ def objects(*pairs):
 RUNNABLE = "/Pkg/Swc/Behavior/Run"
 
 
+# The two check_access tests pin the current messages; the None guards only narrow types.
 def test_check_access_without_accessed_variable_is_unsupported():
     node = element("<VARIABLE-ACCESS><SHORT-NAME>A</SHORT-NAME></VARIABLE-ACCESS>")
     message = check_access(node, RUNNABLE, "R-PORT-PROTOTYPE", {})
