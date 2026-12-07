@@ -119,7 +119,7 @@ def check_access(
 ) -> str | None:
     accessed = child(node, "ACCESSED-VARIABLE")
     iref = child(accessed, "AUTOSAR-VARIABLE-IREF") if accessed is not None else None
-    if iref is None or len([n for n in accessed if tag(n)]) != 1:
+    if accessed is None or iref is None or len([n for n in accessed if tag(n)]) != 1:
         return "Only a single ACCESSED-VARIABLE/AUTOSAR-VARIABLE-IREF is supported"
     ports = children(iref, "PORT-PROTOTYPE-REF")
     targets = children(iref, "TARGET-DATA-PROTOTYPE-REF")
@@ -149,7 +149,8 @@ def check_access(
     interface = (interface_ref.text or "").strip() if interface_ref is not None else ""
     interface_object = available.get(interface)
     if (
-        interface_object is None
+        interface_ref is None
+        or interface_object is None
         or tag(interface_object.node) != "SENDER-RECEIVER-INTERFACE"
         or interface_ref.get("DEST") != "SENDER-RECEIVER-INTERFACE"
     ):
