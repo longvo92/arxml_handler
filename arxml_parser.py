@@ -134,7 +134,7 @@ class Dataset:
             result.errors.append(f"ARXML folder does not exist: {result.folder}")
             return result
         try:
-            files = []
+            files: list[Path] = []
 
             def walk_error(error: OSError) -> None:
                 raise error

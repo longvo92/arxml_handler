@@ -116,6 +116,30 @@ def snapshot(folder):
     }
 
 
+def test_prepare_patch_returns_validated_output_without_writing(inputs):
+    master, source, plan = multi_file_plan(inputs)
+    before, source_before = snapshot(master), snapshot(source)
+    serialized, changed, report = patch_engine.prepare_patch(plan)
+    assert snapshot(master) == before
+    assert snapshot(source) == source_before
+    assert not serialized.errors
+    assert changed and report["outcome"] == "validated"
+    assert report["changed_files"] == sorted(p.as_posix() for p in changed)
+    # The prepared output is exactly what apply_patch then commits.
+    result = apply_patch(plan)
+    assert set(result.changed_files) == changed
+    for file in changed:
+        assert (master / file).read_bytes() == serialized.documents[file].original
+
+
+def test_prepare_patch_blocks_invalid_plan_like_apply(inputs):
+    master, source, _ = inputs(source_elements=element(), master_component=component())
+    (master / "interfaces.arxml").write_text("<broken>", encoding="utf-8")
+    plan = scan(master, source)
+    with pytest.raises(PatcherError, match="Preflight blocked"):
+        patch_engine.prepare_patch(plan)
+
+
 def test_apply_revert_restores_exact_bytes_and_modification_times(inputs):
     master, source, plan = multi_file_plan(inputs)
     for file in master.glob("*.arxml"):
