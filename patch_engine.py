@@ -15,6 +15,7 @@ from arxml_parser import NS, Dataset, Document, PatcherError, child, semantic, t
 from diff_engine import Plan, compare
 from file_transaction import PatchResult, commit_changes
 from file_transaction import revert_patch as revert_patch
+from paths import is_within
 from schema_profile import ACCESS_CONTAINERS, ORDER
 from validator import check_access, check_dependencies, check_order, validate_xsd
 
@@ -56,7 +57,7 @@ def _report_path(report: dict, folder: str | Path) -> Path:
         raise PatcherError("Report folder must not be a symbolic link")
     output = output.resolve()
     for input_folder in [Path(report["master_folder"]), Path(report["source_folder"])]:
-        if output.is_relative_to(input_folder) or input_folder.is_relative_to(output):
+        if is_within(output, input_folder) or is_within(input_folder, output):
             raise PatcherError("Report folder must be separate from both inputs (no nesting)")
     if output.exists() and (not output.is_dir() or any(output.iterdir())):
         raise PatcherError("Report folder already contains data; select a new or empty folder")
@@ -151,13 +152,14 @@ def _serialize(document: Document) -> bytes:
     return raw
 
 
-def apply_patch(plan: Plan, xsd: str | Path | None = None) -> PatchResult:
+def prepare_patch(plan: Plan, xsd: str | Path | None = None) -> tuple[Dataset, set[Path], dict]:
+    """Build and validate the exact output without modifying either input."""
     if not plan.valid:
         raise PatcherError("Preflight blocked: resolve all errors, conflicts and unsupported items")
     if not plan.operations:
         raise PatcherError("No ADD changes to apply")
-    if plan.master.folder.is_relative_to(plan.source.folder) or plan.source.folder.is_relative_to(
-        plan.master.folder
+    if is_within(plan.master.folder, plan.source.folder) or is_within(
+        plan.source.folder, plan.master.folder
     ):
         raise PatcherError("Master and Source must be separate folders with no nesting")
     plan.master.assert_unchanged()
@@ -259,4 +261,9 @@ def apply_patch(plan: Plan, xsd: str | Path | None = None) -> PatchResult:
         "unrelated_content_preserved": True,
         "second_scan_add": repeat.summary["ADD"],
     }
+    return serialized, changed, report
+
+
+def apply_patch(plan: Plan, xsd: str | Path | None = None) -> PatchResult:
+    serialized, changed, report = prepare_patch(plan, xsd)
     return commit_changes(plan, serialized, changed, report)

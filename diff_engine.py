@@ -385,6 +385,7 @@ def _compare_existing(master: Dataset, source: Dataset) -> Plan:
                     )
                     continue
                 seen.add(key)
+                assert target is not None  # Missing targets were reported above.
                 target_container = child(target.node, container_name)
                 existing = (
                     []
