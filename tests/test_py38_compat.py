@@ -12,7 +12,8 @@ def test_core_modules_avoid_python_39_only_apis():
     offenders = []
     for path in sorted(ROOT.rglob("*.py")):
         relative = path.relative_to(ROOT)
-        if SKIPPED_DIRS.intersection(relative.parts[:-1]):
+        parents = relative.parts[:-1]
+        if SKIPPED_DIRS.intersection(parents) or any(part.startswith(".") for part in parents):
             continue
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
             if FORBIDDEN.search(line):
