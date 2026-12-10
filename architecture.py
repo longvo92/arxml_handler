@@ -61,10 +61,22 @@ def operation_parent(dataset, operation):
     root = dataset.documents[file].tree.getroot()
     if not operation.parent_path:
         return root
-    for node in root.iter():
-        if dataset.paths.get(node) == operation.parent_path:
+    node = element_at(dataset, operation.parent_path, file)
+    if node is None:
+        raise PatcherError(f"Operation parent missing: {operation.parent_path} in {file}")
+    return node
+
+
+def element_at(dataset, path, file):
+    """The element at ``path`` in ``file``: from the index, or by a scan for a package split
+    across files (the index holds its first file only)."""
+    indexed = dataset.objects.get(path)
+    if indexed is not None and indexed.file == file:
+        return indexed.node
+    for node in dataset.documents[file].tree.iter():
+        if dataset.paths.get(node) == path:
             return node
-    raise PatcherError(f"Operation parent missing: {operation.parent_path} in {file}")
+    return None
 
 
 def plan_architecture(master, source, compare_existing):
@@ -142,16 +154,9 @@ class ArchitecturePlanner:
         from patch_engine import _append, _container
 
         owner = (
-            next(
-                (
-                    n
-                    for n in self.virtual.documents[file].tree.iter()
-                    if self.virtual.paths.get(n) == parent
-                ),
-                None,
-            )
+            element_at(self.virtual, parent, file)
             if parent
-            else (self.virtual.documents[file].tree.getroot())
+            else self.virtual.documents[file].tree.getroot()
         )
         if owner is None:
             raise PatcherError(f"Missing parent {parent} in {file}")
@@ -202,8 +207,9 @@ class ArchitecturePlanner:
         self.plan.records.append(record)
         self.plan.operations.append(Operation(record, prepared, parent, container, file))
         target, _ = _container(owner, container)
-        _append(target, deepcopy(prepared))
-        self.virtual.reindex()
+        appended = deepcopy(prepared)
+        _append(target, appended)
+        self.virtual.index_appended(appended, parent, file)
         if self.virtual.errors:
             raise PatcherError("; ".join(self.virtual.errors))
 
@@ -395,6 +401,27 @@ class ArchitecturePlanner:
             pending.extend((r.text or "").strip() for r in references(definition.node))
         return needed
 
+    def owner_maps(self, target_owner):
+        """Application type -> mapping of every map the Master owner's sets hold.
+
+        An application type mapped two different ways in Master maps to ``None``, which no
+        Source map equals, so importing a map for it is reported as a conflict.
+        """
+        found = {}
+        refs = child(target_owner.node, "DATA-TYPE-MAPPING-REFS")
+        for ref in children(refs, "DATA-TYPE-MAPPING-REF") if refs is not None else []:
+            mapping = self.virtual.objects.get((ref.text or "").strip())
+            if mapping is None or tag(mapping.node) != "DATA-TYPE-MAPPING-SET":
+                continue
+            for node in descendants(mapping.node, "DATA-TYPE-MAP"):
+                application = value(node, "APPLICATION-DATA-TYPE-REF")
+                current = semantic(node, ignore_uuid=True)
+                if application in found and found[application] != current:
+                    found[application] = None
+                else:
+                    found.setdefault(application, current)
+        return found
+
     def mappings(self):
         for owner in self.source.objects.values():
             refs = child(owner.node, "DATA-TYPE-MAPPING-REFS")
@@ -408,6 +435,10 @@ class ArchitecturePlanner:
                 continue
             if tag(target_owner.node) != tag(owner.node):
                 raise PatcherError(f"Mapping owner type conflict: {owner.path}")
+            # Maps the Master owner already sees through any of its mapping sets, by
+            # application type. A Source map equal to one of them is already in force; a
+            # different one for the same application type would make the owner ambiguous.
+            reachable = self.owner_maps(target_owner)
             for ref in children(refs, "DATA-TYPE-MAPPING-REF"):
                 path = (ref.text or "").strip()
                 mapping = self.source.objects.get(path)
@@ -423,6 +454,23 @@ class ArchitecturePlanner:
                 applications = [value(n, "APPLICATION-DATA-TYPE-REF") for n in selected]
                 if len(applications) != len(set(applications)):
                     raise PatcherError(f"Conflicting duplicate Source mappings: {path}")
+                uncovered = []
+                for node in selected:
+                    application = value(node, "APPLICATION-DATA-TYPE-REF")
+                    if application not in reachable:
+                        uncovered.append(node)
+                    elif reachable[application] != semantic(node, ignore_uuid=True):
+                        raise PatcherError(
+                            f"Conflicting application/implementation mapping for {owner.path}: "
+                            f"{application} is mapped differently in Master"
+                        )
+                selected = uncovered
+                if not selected:
+                    continue
+                for node in selected:
+                    reachable[value(node, "APPLICATION-DATA-TYPE-REF")] = semantic(
+                        node, ignore_uuid=True
+                    )
                 existing = self.virtual.objects.get(path)
                 if existing is None:
                     subset = deepcopy(mapping.node)

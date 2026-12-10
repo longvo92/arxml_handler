@@ -187,8 +187,9 @@ def prepare_patch(plan: Plan, xsd: str | Path | None = None) -> tuple[Dataset, s
         if semantic(node) != semantic(op.source):
             raise PatcherError(f"Copied definition changed: {op.record.ObjectPath}")
         inserted.append((container, node))
-        changed.add(op.target_file or Path(op.record.TargetFile))
-        patched.reindex()
+        target_file = op.target_file or Path(op.record.TargetFile)
+        changed.add(target_file)
+        patched.index_appended(node, op.parent_path, target_file)
     patched.reindex()
     if patched.errors:
         raise PatcherError("Post-patch indexing failed: " + "; ".join(patched.errors))

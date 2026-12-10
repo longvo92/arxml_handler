@@ -153,20 +153,20 @@ def mapping(application="Value", implementation="Impl"):
     )
 
 
-def mapping_set(entries):
+def mapping_set(entries, name="Maps"):
     return (
-        "<DATA-TYPE-MAPPING-SET><SHORT-NAME>Maps</SHORT-NAME><DATA-TYPE-MAPS>"
+        f"<DATA-TYPE-MAPPING-SET><SHORT-NAME>{name}</SHORT-NAME><DATA-TYPE-MAPS>"
         + entries
         + "</DATA-TYPE-MAPS></DATA-TYPE-MAPPING-SET>"
     )
 
 
-def mapped_component():
+def mapped_component(mapping_set_path="/Pkg/Maps"):
     node = ET.fromstring(document(component()).encode())
     owner = descendants(node, "SWC-INTERNAL-BEHAVIOR")[0]
     refs, _ = _container(owner, "DATA-TYPE-MAPPING-REFS")
     ref = ET.SubElement(refs, f"{{{NS}}}DATA-TYPE-MAPPING-REF", DEST="DATA-TYPE-MAPPING-SET")
-    ref.text = "/Pkg/Maps"
+    ref.text = mapping_set_path
     return ET.tostring(descendants(node, "APPLICATION-SW-COMPONENT-TYPE")[0], encoding="unicode")
 
 
@@ -402,6 +402,56 @@ def test_mapping_conflicts_and_duplicates(tmp_path, conflict):
         DATATYPE + impl + interface(element()) + mapped_component() + mapping_set(selected),
     )
     assert not scan(master, source).valid
+
+
+@pytest.mark.parametrize("master_implementation", ["Impl", "Other"])
+def test_mapping_already_reachable_through_another_master_set(tmp_path, master_implementation):
+    """The Master owner maps the type through a differently named set of its own."""
+    impl = DATATYPE.replace("APPLICATION-PRIMITIVE-DATA-TYPE", "IMPLEMENTATION-DATA-TYPE")
+    types = DATATYPE + impl.replace("Value", "Impl") + impl.replace("Value", "Other")
+    master, source = datasets(
+        tmp_path,
+        types
+        + interface()
+        + mapped_component("/Pkg/MMaps")
+        + mapping_set(mapping(implementation=master_implementation), "MMaps"),
+        types + interface(element()) + mapped_component() + mapping_set(mapping()),
+    )
+    if master_implementation == "Other":
+        plan = scan(master, source)
+        assert not plan.valid
+        assert "mapped differently in Master" in str(plan.report())
+        return
+    plan = check_roundtrip(master, source, os.getenv("AUTOSAR_XSD"))
+    assert plan.summary["DataTypeMapping"] == 0
+    assert plan.summary["DataElement"] == 1
+    assert not plan.new_documents
+
+
+def test_incremental_index_matches_full_reindex(tmp_path):
+    impl = DATATYPE.replace("APPLICATION-PRIMITIVE-DATA-TYPE", "IMPLEMENTATION-DATA-TYPE")
+    master, source = datasets(
+        tmp_path,
+        interface() + component(),
+        interface(element())
+        + mapped_component()
+        + DATATYPE
+        + impl.replace("Value", "Impl")
+        + mapping_set(mapping()),
+        split=True,
+    )
+    plan = scan(master, source)
+    assert plan.valid, plan.report()
+    from architecture import ArchitecturePlanner
+
+    planner = ArchitecturePlanner(Dataset.load(master), Dataset.load(source))
+    planner.prepare()
+    incremental = dict(planner.virtual.objects), dict(planner.virtual.paths)
+    planner.virtual.reindex()
+    assert {p: (o.file, o.node) for p, o in incremental[0].items()} == {
+        p: (o.file, o.node) for p, o in planner.virtual.objects.items()
+    }
+    assert incremental[1] == planner.virtual.paths
 
 
 def test_new_definition_uuid_collision(tmp_path):

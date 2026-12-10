@@ -126,6 +126,7 @@ class Dataset:
     errors: list[str] = field(default_factory=list)
     versions: set[str] = field(default_factory=set)
     allow_duplicate_uuids: bool = False
+    _uuids: dict[str, tuple[Path, str, str]] = field(default_factory=dict, repr=False)
 
     @classmethod
     def load(cls, folder: str | Path, *, allow_duplicate_uuids: bool = False) -> Dataset:
@@ -193,56 +194,66 @@ class Dataset:
     def reindex(self) -> None:
         self.objects.clear()
         self.paths.clear()
-        uuids: dict[str, tuple[Path, str, str]] = {}
-
-        def visit(node: ET._Element, prefix: str, file: Path) -> None:
-            if not tag(node):
-                return
-            names = children(node, "SHORT-NAME")
-            required_name = tag(node) in {
-                "AR-PACKAGE",
-                "SENDER-RECEIVER-INTERFACE",
-                "VARIABLE-DATA-PROTOTYPE",
-                "VARIABLE-ACCESS",
-                "RUNNABLE-ENTITY",
-                "SWC-INTERNAL-BEHAVIOR",
-                "R-PORT-PROTOTYPE",
-                "P-PORT-PROTOTYPE",
-                "PR-PORT-PROTOTYPE",
-            } or tag(node).endswith("SW-COMPONENT-TYPE")
-            if required_name and not names:
-                self.errors.append(f"{file}: Missing SHORT-NAME on {tag(node)} under {prefix}")
-            path = prefix
-            if names:
-                name = (names[0].text or "").strip()
-                if len(names) != 1 or not name or "/" in name:
-                    self.errors.append(f"{file}: Invalid SHORT-NAME under {prefix}")
-                path = prefix + "/" + name
-                self.paths[node] = path
-                old = self.objects.get(path)
-                if old is not None and not (tag(old.node) == tag(node) == "AR-PACKAGE"):
-                    self.errors.append(
-                        f"Duplicate/ambiguous AUTOSAR path {path}: {old.file}, {file}"
-                    )
-                elif old is None:
-                    self.objects[path] = Object(path, file, node)
-            uuid = node.get("UUID")
-            if uuid and not self.allow_duplicate_uuids:
-                key = uuid_key(uuid)
-                previous = uuids.get(key)
-                split_package = (
-                    previous is not None
-                    and previous[1:] == (path, "AR-PACKAGE")
-                    and tag(node) == "AR-PACKAGE"
-                )
-                if previous is not None and not split_package:
-                    self.errors.append(f"Duplicate UUID {uuid}: {previous}, {(file, path)}")
-                uuids[key] = (file, path, tag(node))
-            for sub in node:
-                visit(sub, path, file)
-
+        self._uuids.clear()
         for file, doc in self.documents.items():
-            visit(doc.tree.getroot(), "", file)
+            self._visit(doc.tree.getroot(), "", file)
+
+    def index_appended(self, node: ET._Element, prefix: str, file: Path) -> None:
+        """Index a subtree just appended under the element whose path is ``prefix``.
+
+        Appending never changes the paths of existing elements, so this leaves the index as a
+        full :meth:`reindex` would, except that a path already taken keeps its first owner.
+        Packages can be split across files and resolve to the first file in document order,
+        so a subtree that holds a package is indexed with a full reindex instead.
+        """
+        if tag(node) == "AR-PACKAGE" or descendants(node, "AR-PACKAGE"):
+            self.reindex()
+        else:
+            self._visit(node, prefix, file)
+
+    def _visit(self, node: ET._Element, prefix: str, file: Path) -> None:
+        if not tag(node):
+            return
+        names = children(node, "SHORT-NAME")
+        required_name = tag(node) in {
+            "AR-PACKAGE",
+            "SENDER-RECEIVER-INTERFACE",
+            "VARIABLE-DATA-PROTOTYPE",
+            "VARIABLE-ACCESS",
+            "RUNNABLE-ENTITY",
+            "SWC-INTERNAL-BEHAVIOR",
+            "R-PORT-PROTOTYPE",
+            "P-PORT-PROTOTYPE",
+            "PR-PORT-PROTOTYPE",
+        } or tag(node).endswith("SW-COMPONENT-TYPE")
+        if required_name and not names:
+            self.errors.append(f"{file}: Missing SHORT-NAME on {tag(node)} under {prefix}")
+        path = prefix
+        if names:
+            name = (names[0].text or "").strip()
+            if len(names) != 1 or not name or "/" in name:
+                self.errors.append(f"{file}: Invalid SHORT-NAME under {prefix}")
+            path = prefix + "/" + name
+            self.paths[node] = path
+            old = self.objects.get(path)
+            if old is not None and not (tag(old.node) == tag(node) == "AR-PACKAGE"):
+                self.errors.append(f"Duplicate/ambiguous AUTOSAR path {path}: {old.file}, {file}")
+            elif old is None:
+                self.objects[path] = Object(path, file, node)
+        uuid = node.get("UUID")
+        if uuid and not self.allow_duplicate_uuids:
+            key = uuid_key(uuid)
+            previous = self._uuids.get(key)
+            split_package = (
+                previous is not None
+                and previous[1:] == (path, "AR-PACKAGE")
+                and tag(node) == "AR-PACKAGE"
+            )
+            if previous is not None and not split_package:
+                self.errors.append(f"Duplicate UUID {uuid}: {previous}, {(file, path)}")
+            self._uuids[key] = (file, path, tag(node))
+        for sub in node:
+            self._visit(sub, path, file)
 
     def objects_of(self, kind: str) -> list[Object]:
         return [o for o in self.objects.values() if tag(o.node) == kind]
