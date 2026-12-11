@@ -13,6 +13,7 @@ from diff_engine import Plan, scan
 from file_transaction import PatchResult, TransactionError
 from gui_model import (
     ALL_TYPES,
+    COLUMNS,
     DEFAULT_STATUSES,
     STATUS_LABELS,
     TOGGLE_STATUSES,
@@ -21,6 +22,7 @@ from gui_model import (
     count_label,
     filter_rows,
     rows_for,
+    sort_rows,
     status_counts,
     visible_rows,
 )
@@ -42,6 +44,8 @@ class Application(ttk.Frame):
         self.rows: dict[str, Row] = {}
         self.all_rows: list[Row] = []
         self._filter_job = None
+        self.sort_column: str | None = None
+        self.sort_descending = False
         self.pack(fill="both", expand=True)
         root.title("AUTOSAR S/R Incremental Patcher")
         root.geometry("1150x760")
@@ -85,13 +89,21 @@ class Application(ttk.Frame):
         table.rowconfigure(0, weight=1)
         self.tree = ttk.Treeview(
             table,
-            columns=("Type", "Object", "Status", "Reason"),
+            columns=COLUMNS,
             show="headings",
             selectmode="browse",
         )
-        for name, width in [("Type", 120), ("Object", 460), ("Status", 100), ("Reason", 450)]:
-            self.tree.heading(name, text=name)
-            self.tree.column(name, width=width, stretch=name in {"Object", "Reason"})
+        # Widths fit the default window; Object and Reason stretch and shrink to their minimum.
+        for name, width, minimum in [
+            ("Type", 110, 80),
+            ("Object", 360, 160),
+            ("Status", 110, 80),
+            ("Reason", 450, 200),
+        ]:
+            self.tree.heading(name, text=name, command=lambda n=name: self.sort_by(n))
+            self.tree.column(
+                name, width=width, minwidth=minimum, stretch=name in {"Object", "Reason"}
+            )
         self.tree.grid(row=0, column=0, sticky="nsew")
         vertical = ttk.Scrollbar(table, orient="vertical", command=self.tree.yview)
         horizontal = ttk.Scrollbar(table, orient="horizontal", command=self.tree.xview)
@@ -206,11 +218,27 @@ class Application(ttk.Frame):
             self._filter_job = None
         statuses = {s for s, var in self.status_vars.items() if var.get()}
         filtered = filter_rows(self.all_rows, self.search.get(), statuses, self.type_var.get())
+        filtered = sort_rows(filtered, self.sort_column, self.sort_descending)
         self.tree.delete(*self.tree.get_children())
         self.rows.clear()
         for row in visible_rows(self.all_rows, filtered):
             self.rows[self.tree.insert("", "end", values=row.values, tags=(row.status,))] = row
         self.count.set(count_label(len(filtered), len(self.all_rows)))
+
+    def sort_by(self, column):
+        """Cycle a heading: ascending, descending, then back to the default order."""
+        if column != self.sort_column:
+            self.sort_column, self.sort_descending = column, False
+        elif not self.sort_descending:
+            self.sort_descending = True
+        else:
+            self.sort_column, self.sort_descending = None, False
+        for name in COLUMNS:
+            arrow = ""
+            if name == self.sort_column:
+                arrow = " ▼" if self.sort_descending else " ▲"
+            self.tree.heading(name, text=name + arrow)
+        self.apply_filters()
 
     def close(self):
         if self.busy:

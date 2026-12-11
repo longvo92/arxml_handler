@@ -319,3 +319,42 @@ def test_gui_errors_listed_first_and_never_toggled(inputs, app):
     for status in ["CONFLICT", "UNSUPPORTED", "ADD"]:
         application.status_toggles[status].invoke()
     assert statuses(application) == ["ERROR"]
+
+
+def test_gui_sortable_headings_and_short_object_path(inputs, app):
+    existing = element("Old")
+    master, source, _ = inputs(
+        master_elements=existing, source_elements=existing + element("Zeta") + element("Alpha")
+    )
+    application, _ = app
+    scanned(application, master, source)
+    application.status_toggles["EXISTS"].invoke()
+    tree = application.tree
+
+    def objects():
+        return [tree.set(row, "Object") for row in tree.get_children()]
+
+    default = objects()
+    assert default == ["…/If/Zeta", "…/If/Alpha", "…/If/Old"]
+    tree.tk.call(tree.heading("Object", "command"))
+    assert objects() == ["…/If/Alpha", "…/If/Old", "…/If/Zeta"]
+    assert tree.heading("Object", "text") == "Object ▲"
+    tree.tk.call(tree.heading("Object", "command"))
+    assert objects() == ["…/If/Zeta", "…/If/Old", "…/If/Alpha"]
+    assert tree.heading("Object", "text") == "Object ▼"
+    tree.tk.call(tree.heading("Status", "command"))
+    assert tree.heading("Object", "text") == "Object"
+    assert tree.heading("Status", "text") == "Status ▲"
+    application.sort_by("Status")
+    application.sort_by("Status")
+    assert objects() == default
+    assert tree.heading("Status", "text") == "Status"
+    first = tree.get_children()[0]
+    tree.selection_set(first)
+    application.show_detail()
+    assert application.detail.get("1.0", "end").startswith("/Pkg/If/Zeta\n")
+    assert int(tree.column("Type", "width")) == 110
+    assert int(tree.column("Status", "width")) == 110
+    assert all(int(tree.column(c, "minwidth")) > 0 for c in ["Object", "Reason"])
+    total = sum(int(tree.column(c, "width")) for c in ["Type", "Object", "Status", "Reason"])
+    assert total <= 1060  # fits the default 1150 px window without a horizontal scrollbar
