@@ -28,10 +28,18 @@ python main.py
 5. Click **Undo Last Update** to restore the previous files and their **Date modified**
    timestamps. This is available only while the same application session stays open.
 
+In the results table, errors and warnings come first and are always listed. The
+status boxes show or hide conflicts, unsupported items, additions and items already
+present (hidden by default), each with its count; **Showing x of y** counts hidden rows.
+Search (`Ctrl+F`, `Esc` clears) matches every word; `-word` excludes and `"a phrase"`
+keeps spaces. Click a heading to sort, again to reverse, a third time for the default
+order. With no row selected the detail pane lists every counter; **Copy** (or `Ctrl+C`)
+copies the details. The **?** button explains the workflow and the XSD option.
+
 **Save Report** exports `patch_report.txt` and `patch_report.json` separately,
 including for blocked scans or failed applications. It does not export ARXML.
-The GUI, CLI and text reports list additions and blockers. Equivalent items
-(`EXISTS`) appear as a count only. Text reports show one line per item, and
+The CLI and text reports list additions and blockers. Equivalent items
+(`EXISTS`) appear there as a count only; the GUI lists them on request. Text reports show one line per item, and
 JSON reports retain every record with its file paths and dependencies.
 Source is read-only. Master and Source must be separate folders with no nesting.
 Scan snapshots are checked again before writing, so changes made by code generation
