@@ -20,13 +20,29 @@ from gui_model import (
     Row,
     categories,
     count_label,
+    counter_table,
     filter_rows,
     rows_for,
     sort_rows,
     status_counts,
+    summary_line,
     visible_rows,
 )
 from patch_engine import apply_patch, revert_patch, save_report
+
+HELP_TEXT = (
+    "Add missing S/R items from Source to Master. Source files are never changed.\n\n"
+    "Preview Changes compares the folders. Update Master writes the proposed additions "
+    "after the built-in ARXML structure and reference checks.\n\n"
+    "Undo is available for the latest update only, while this app stays open.\n\n"
+    "XSD is an optional AUTOSAR schema file for checking XML structure. It is checked during "
+    "Update Master. Without it, only the built-in checks run.\n\n"
+    "Results: errors and warnings are always listed. Use the status boxes to show or hide "
+    "conflicts, unsupported items, additions and items already present. Search matches every "
+    'word; -word excludes a word and "exact phrase" keeps spaces. Ctrl+F focuses the search, '
+    "Esc clears it. Click a column heading to sort; click it again to reverse, a third time "
+    "for the default order."
+)
 
 
 class Application(ttk.Frame):
@@ -51,15 +67,18 @@ class Application(ttk.Frame):
         root.geometry("1150x760")
         root.minsize(850, 600)
         self.columnconfigure(1, weight=1)
-        self.rowconfigure(7, weight=1)
-        ttk.Label(self, text="AUTOSAR S/R Incremental Patcher", font=("Segoe UI", 17, "bold")).grid(
-            row=0, column=0, columnspan=3, sticky="w", pady=(0, 6)
-        )
+        self.rowconfigure(8, weight=1)
+        header = ttk.Frame(self)
+        header.grid(row=0, column=0, columnspan=3, sticky="ew", pady=(0, 4))
+        ttk.Label(
+            header, text="AUTOSAR S/R Incremental Patcher", font=("Segoe UI", 17, "bold")
+        ).pack(side="left")
+        self.help_button = ttk.Button(header, text="?", width=3, command=self.show_help)
+        self.help_button.pack(side="left", padx=(10, 0))
         ttk.Label(
             self,
-            text="Add missing S/R items from Source to Master. Source files are never changed.\n"
-            "Undo is available for the latest update only, while this app stays open.",
-        ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(0, 14))
+            text="Add missing S/R items from Source to Master. Source files are never changed.",
+        ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(0, 10))
         for row, name in enumerate(self.paths, start=2):
             label = {
                 "Master": "Master folder (to update)",
@@ -82,9 +101,17 @@ class Application(ttk.Frame):
             button.pack(side="left", padx=(0, 8))
         self.progress = ttk.Progressbar(actions, mode="indeterminate", length=180)
         self.progress.pack(side="right")
-        self._filter_bar(row=6)
-        table = ttk.Frame(self)
-        table.grid(row=7, column=0, columnspan=3, sticky="nsew")
+        self.summary = tk.StringVar(
+            value="Select Master and Source folders, then click Preview Changes."
+        )
+        ttk.Label(self, textvariable=self.summary, wraplength=1050).grid(
+            row=6, column=0, columnspan=3, sticky="w", pady=(0, 6)
+        )
+        self._filter_bar(row=7)
+        self.paned = ttk.PanedWindow(self, orient="vertical")
+        self.paned.grid(row=8, column=0, columnspan=3, sticky="nsew")
+        table = ttk.Frame(self.paned)
+        self.paned.add(table, weight=4)
         table.columnconfigure(0, weight=1)
         table.rowconfigure(0, weight=1)
         self.tree = ttk.Treeview(
@@ -120,17 +147,23 @@ class Application(ttk.Frame):
         ]:
             self.tree.tag_configure(status, foreground=color)
         self.tree.bind("<<TreeviewSelect>>", self.show_detail)
-        self.summary = tk.StringVar(
-            value="Select Master and Source folders, then click Preview Changes."
+        self.tree.bind("<Control-c>", self.copy_detail)
+        details = ttk.Frame(self.paned)
+        self.paned.add(details, weight=1)
+        details.columnconfigure(0, weight=1)
+        details.rowconfigure(0, weight=1)
+        self.detail = tk.Text(
+            details, height=8, wrap="word", state="disabled", font=("Consolas", 10)
         )
-        ttk.Label(self, textvariable=self.summary, wraplength=1050).grid(
-            row=8, column=0, columnspan=3, sticky="w", pady=(12, 6)
-        )
-        self.detail = tk.Text(self, height=5, wrap="word", state="disabled", font=("Consolas", 10))
-        self.detail.grid(row=9, column=0, columnspan=3, sticky="ew")
+        self.detail.grid(row=0, column=0, sticky="nsew", pady=(6, 0))
+        detail_scroll = ttk.Scrollbar(details, orient="vertical", command=self.detail.yview)
+        detail_scroll.grid(row=0, column=1, sticky="ns", pady=(6, 0))
+        self.detail.configure(yscrollcommand=detail_scroll.set)
+        self.copy_button = ttk.Button(details, text="Copy", command=self.copy_detail)
+        self.copy_button.grid(row=0, column=2, sticky="n", padx=(8, 0), pady=(6, 0))
         self.status = tk.StringVar(value="Ready — supported ARXML version: AUTOSAR_00047")
         ttk.Label(self, textvariable=self.status, wraplength=1050).grid(
-            row=10, column=0, columnspan=3, sticky="w", pady=(8, 0)
+            row=9, column=0, columnspan=3, sticky="w", pady=(8, 0)
         )
         for name in ["Master", "Source"]:
             self.paths[name].trace_add("write", self.invalidate)
@@ -465,15 +498,7 @@ class Application(ttk.Frame):
     def display_plan(self):
         self.reset_filters()
         self.set_rows(rows_for(self.plan))
-        s = self.plan.summary
-        self.summary.set(
-            f"New Types: {s['DataType']}    Interfaces: {s['Interface']}    Ports: {s['Port']}    "
-            f"Connectors: {s['Connector']}    Warnings: {len(self.plan.warnings)}    "
-            f"New Data Elements: {s['DataElement']}    New ComSpecs: {s['ComSpec']}    "
-            f"New Access Points: {s['RunnableAccess']}    Conflicts: {s['CONFLICT']}    "
-            f"Unsupported: {s['UNSUPPORTED']}    Already present: {s['EXISTS']}    "
-            f"Errors: {s['Errors']}"
-        )
+        self.summary.set(summary_line(self.plan.summary, self.plan.warnings))
         self.status.set(
             "Checks passed — review the proposed additions, then click Update Master."
             if self.plan.valid and self.plan.operations
@@ -481,11 +506,7 @@ class Application(ttk.Frame):
             if self.plan.valid
             else "Update unavailable — review the errors, conflicts or unsupported items above."
         )
-        self.set_detail(
-            "Select an item to see file paths and required dependencies.\n"
-            "XSD is an optional AUTOSAR schema file for checking XML structure. "
-            "It is checked during Update Master. Without it, only the built-in checks run."
-        )
+        self.show_detail()
 
     def set_detail(self, text):
         self.detail.configure(state="normal")
@@ -493,11 +514,27 @@ class Application(ttk.Frame):
         self.detail.insert("1.0", text)
         self.detail.configure(state="disabled")
 
+    def plan_detail(self):
+        return "Select an item to see its full path, files and dependencies.\n\n" + counter_table(
+            self.plan.summary, self.plan.warnings
+        )
+
     def show_detail(self, _event=None):
         selected = self.tree.selection()
         if selected:
             row = self.rows.get(selected[0])
             self.set_detail(row.detail if row else "")
+        elif self.plan is not None:
+            # Without a plan the pane keeps apply, revert or error details.
+            self.set_detail(self.plan_detail())
+
+    def copy_detail(self, _event=None):
+        self.root.clipboard_clear()
+        self.root.clipboard_append(self.detail.get("1.0", "end-1c"))
+        return "break"
+
+    def show_help(self):
+        messagebox.showinfo("About AUTOSAR S/R Incremental Patcher", HELP_TEXT, parent=self.root)
 
 
 def launch():

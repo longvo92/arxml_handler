@@ -66,7 +66,7 @@ def test_gui_scan_apply_and_stale_input(inputs, app, monkeypatch):
     assert str(application.apply_button["state"]) == "normal"
     (row,) = application.tree.get_children()
     assert application.tree.set(row, "Status") == "ADD"
-    assert "Already present: 1" in application.summary.get()
+    assert application.summary.get() == "1 data element · 1 already present"
     application.tree.selection_set(row)
     application.show_detail()
     assert "Dependencies:\n  /Pkg/Value" in application.detail.get("1.0", "end")
@@ -89,7 +89,7 @@ def test_gui_scan_apply_and_stale_input(inputs, app, monkeypatch):
     # Both items already exist and Already present is hidden by default: one info row remains.
     assert statuses(application) == ["INFO"]
     assert application.count.get() == "Showing 0 of 2"
-    assert "Already present: 2" in application.summary.get()
+    assert application.summary.get() == "2 already present"
     assert messages[-1] == (
         "No changes needed",
         "No issues were found by the scan checks.\n"
@@ -358,3 +358,30 @@ def test_gui_sortable_headings_and_short_object_path(inputs, app):
     assert all(int(tree.column(c, "minwidth")) > 0 for c in ["Object", "Reason"])
     total = sum(int(tree.column(c, "width")) for c in ["Type", "Object", "Status", "Reason"])
     assert total <= 1060  # fits the default 1150 px window without a horizontal scrollbar
+
+
+def test_gui_summary_detail_copy_and_help(inputs, app):
+    existing = element("Old")
+    master, source, _ = inputs(master_elements=existing, source_elements=existing + element())
+    application, messages = app
+    assert isinstance(application.paned, gui.ttk.PanedWindow)
+    scanned(application, master, source)
+    assert application.summary.get() == "1 data element · 1 already present"
+    detail = application.detail.get("1.0", "end")
+    assert "XSD" not in detail
+    assert "Already present" in detail and "Connectors" in detail and "Errors" in detail
+    (row,) = application.tree.get_children()
+    application.tree.selection_set(row)
+    application.show_detail()
+    detail = application.detail.get("1.0", "end-1c")
+    assert detail.startswith("/Pkg/If/New\n")
+    application.copy_button.invoke()
+    assert application.root.clipboard_get() == detail
+    assert application.tree.bind("<Control-c>")
+    application.tree.selection_remove(row)
+    application.show_detail()
+    assert "Already present" in application.detail.get("1.0", "end")
+    application.help_button.invoke()
+    title, text = messages[-1][:2]
+    assert title == "About AUTOSAR S/R Incremental Patcher"
+    assert "XSD" in text and "Undo" in text and "-word" in text
