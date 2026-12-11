@@ -69,7 +69,7 @@ def test_gui_scan_apply_and_stale_input(inputs, app, monkeypatch):
     assert "Already present: 1" in application.summary.get()
     application.tree.selection_set(row)
     application.show_detail()
-    assert "Dependencies: /Pkg/Value" in application.detail.get("1.0", "end")
+    assert "Dependencies:\n  /Pkg/Value" in application.detail.get("1.0", "end")
     assert not output.exists()
     application.apply_button.invoke()
     settle(application)
@@ -83,9 +83,12 @@ def test_gui_scan_apply_and_stale_input(inputs, app, monkeypatch):
     assert "XSD validation was not run" in messages[-1][1]
     assert "Closing this app clears undo data" in messages[-1][1]
     assert not application.tree.get_children()
+    assert application.status_toggles["ADD"]["text"] == "Add (0)"
     application.scan_button.invoke()
     settle(application)
-    assert not application.tree.get_children()
+    # Both items already exist and Already present is hidden by default: one info row remains.
+    assert statuses(application) == ["INFO"]
+    assert application.count.get() == "Showing 0 of 2"
     assert "Already present: 2" in application.summary.get()
     assert messages[-1] == (
         "No changes needed",
@@ -244,3 +247,75 @@ def test_gui_architecture_preview_and_undo(tmp_path, app):
     assert str(application.revert_button["state"]) == "normal"
     revert_patch(result)
     assert not (master / ADDITIONS_FILE).exists()
+
+
+def scanned(application, master, source):
+    application.paths["Master"].set(str(master))
+    application.paths["Source"].set(str(source))
+    application.scan_button.invoke()
+    settle(application)
+
+
+def statuses(application):
+    return [application.tree.set(row, "Status") for row in application.tree.get_children()]
+
+
+def test_gui_filter_bar_toggles_search_and_counts(inputs, app):
+    existing = element("Old")
+    master, source, _ = inputs(
+        master_elements=existing, source_elements=existing + element() + element("Other")
+    )
+    application, _ = app
+    scanned(application, master, source)
+    toggles = application.status_toggles
+    assert toggles["ADD"]["text"] == "Add (2)"
+    assert toggles["EXISTS"]["text"] == "Already present (1)"
+    assert toggles["CONFLICT"]["text"] == "Conflict (0)"
+    assert statuses(application) == ["ADD", "ADD"]
+    assert application.count.get() == "Showing 2 of 3"
+    toggles["ADD"].invoke()
+    assert statuses(application) == ["INFO"]
+    assert "No items match" in application.tree.set(application.tree.get_children()[0], "Reason")
+    assert application.count.get() == "Showing 0 of 3"
+    toggles["EXISTS"].invoke()
+    assert statuses(application) == ["EXISTS"]
+    toggles["ADD"].invoke()
+    assert statuses(application) == ["ADD", "ADD", "EXISTS"]
+    application.search.set("other")
+    assert len(application.tree.get_children()) == 3  # debounced
+    application.apply_filters()
+    (row,) = application.tree.get_children()
+    assert application.tree.set(row, "Object").endswith("/If/Other")
+    assert application.count.get() == "Showing 1 of 3"
+    assert application.search_entry.bind("<Escape>")
+    application.clear_search()
+    assert application.search.get() == ""
+    assert len(application.tree.get_children()) == 3
+    assert "DataElement" in application.type_combo["values"]
+    application.type_var.set("DataElement")
+    application.apply_filters()
+    assert statuses(application) == ["ADD", "ADD", "EXISTS"]
+    application.type_var.set("Input")
+    application.apply_filters()
+    assert statuses(application) == ["INFO"]
+    application.paths["Source"].set(str(source / "x"))
+    assert not application.tree.get_children()
+    assert toggles["ADD"]["text"] == "Add (0)"
+    assert application.count.get() == ""
+    assert application.type_var.get() == "All types"
+    scanned(application, master, source)
+    # A new scan restores the default filters so blockers are never hidden by a stale filter.
+    assert statuses(application) == ["ADD", "ADD"]
+    assert application.search.get() == ""
+
+
+def test_gui_errors_listed_first_and_never_toggled(inputs, app):
+    master, source, _ = inputs(source_elements=element("Blocked", dtype="/Pkg/Missing") + element())
+    application, _ = app
+    scanned(application, master, source)
+    application.plan.errors.append("Synthetic input error")
+    application.display_plan()
+    assert statuses(application) == ["ERROR", "UNSUPPORTED", "ADD"]
+    for status in ["CONFLICT", "UNSUPPORTED", "ADD"]:
+        application.status_toggles[status].invoke()
+    assert statuses(application) == ["ERROR"]

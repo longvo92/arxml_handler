@@ -11,6 +11,19 @@ from tkinter import filedialog, messagebox, ttk
 
 from diff_engine import Plan, scan
 from file_transaction import PatchResult, TransactionError
+from gui_model import (
+    ALL_TYPES,
+    DEFAULT_STATUSES,
+    STATUS_LABELS,
+    TOGGLE_STATUSES,
+    Row,
+    categories,
+    count_label,
+    filter_rows,
+    rows_for,
+    status_counts,
+    visible_rows,
+)
 from patch_engine import apply_patch, revert_patch, save_report
 
 
@@ -26,13 +39,15 @@ class Application(ttk.Frame):
         self.messages: queue.Queue = queue.Queue()
         self.paths = {name: tk.StringVar() for name in ["Master", "Source", "XSD"]}
         self.controls = []
-        self.rows = {}
+        self.rows: dict[str, Row] = {}
+        self.all_rows: list[Row] = []
+        self._filter_job = None
         self.pack(fill="both", expand=True)
         root.title("AUTOSAR S/R Incremental Patcher")
         root.geometry("1150x760")
         root.minsize(850, 600)
         self.columnconfigure(1, weight=1)
-        self.rowconfigure(6, weight=1)
+        self.rowconfigure(7, weight=1)
         ttk.Label(self, text="AUTOSAR S/R Incremental Patcher", font=("Segoe UI", 17, "bold")).grid(
             row=0, column=0, columnspan=3, sticky="w", pady=(0, 6)
         )
@@ -63,8 +78,9 @@ class Application(ttk.Frame):
             button.pack(side="left", padx=(0, 8))
         self.progress = ttk.Progressbar(actions, mode="indeterminate", length=180)
         self.progress.pack(side="right")
+        self._filter_bar(row=6)
         table = ttk.Frame(self)
-        table.grid(row=6, column=0, columnspan=3, sticky="nsew")
+        table.grid(row=7, column=0, columnspan=3, sticky="nsew")
         table.columnconfigure(0, weight=1)
         table.rowconfigure(0, weight=1)
         self.tree = ttk.Treeview(
@@ -87,6 +103,8 @@ class Application(ttk.Frame):
             ("CONFLICT", "#b42318"),
             ("UNSUPPORTED", "#8f4b00"),
             ("ERROR", "#b42318"),
+            ("EXISTS", "#5f6b7a"),
+            ("INFO", "#5f6b7a"),
         ]:
             self.tree.tag_configure(status, foreground=color)
         self.tree.bind("<<TreeviewSelect>>", self.show_detail)
@@ -94,19 +112,105 @@ class Application(ttk.Frame):
             value="Select Master and Source folders, then click Preview Changes."
         )
         ttk.Label(self, textvariable=self.summary, wraplength=1050).grid(
-            row=7, column=0, columnspan=3, sticky="w", pady=(12, 6)
+            row=8, column=0, columnspan=3, sticky="w", pady=(12, 6)
         )
         self.detail = tk.Text(self, height=5, wrap="word", state="disabled", font=("Consolas", 10))
-        self.detail.grid(row=8, column=0, columnspan=3, sticky="ew")
+        self.detail.grid(row=9, column=0, columnspan=3, sticky="ew")
         self.status = tk.StringVar(value="Ready — supported ARXML version: AUTOSAR_00047")
         ttk.Label(self, textvariable=self.status, wraplength=1050).grid(
-            row=9, column=0, columnspan=3, sticky="w", pady=(8, 0)
+            row=10, column=0, columnspan=3, sticky="w", pady=(8, 0)
         )
         for name in ["Master", "Source"]:
             self.paths[name].trace_add("write", self.invalidate)
         self._buttons()
         self.root.after(100, self.poll)
         self.root.protocol("WM_DELETE_WINDOW", self.close)
+
+    def _filter_bar(self, row):
+        bar = ttk.Frame(self)
+        bar.grid(row=row, column=0, columnspan=3, sticky="ew", pady=(0, 6))
+        bar.columnconfigure(1, weight=1)
+        ttk.Label(bar, text="Search").grid(row=0, column=0, padx=(0, 6))
+        self.search = tk.StringVar()
+        self.search_entry = ttk.Entry(bar, textvariable=self.search, width=28)
+        self.search_entry.grid(row=0, column=1, sticky="ew")
+        self.search_entry.bind("<Escape>", lambda _e: self.clear_search())
+        self.search.trace_add("write", self.schedule_filter)
+        self.root.bind("<Control-f>", self.focus_search)
+        ttk.Label(
+            bar,
+            text='Search type, object, reason…  (-word excludes, "…" phrase)',
+            foreground="#5f6b7a",
+        ).grid(row=1, column=1, sticky="w")
+        toggles = ttk.Frame(bar)
+        toggles.grid(row=0, column=2, padx=(12, 0))
+        self.status_vars = {
+            status: tk.BooleanVar(value=status in DEFAULT_STATUSES) for status in TOGGLE_STATUSES
+        }
+        self.status_toggles = {}
+        for status in TOGGLE_STATUSES:
+            toggle = ttk.Checkbutton(
+                toggles, variable=self.status_vars[status], command=self.apply_filters
+            )
+            toggle.pack(side="left", padx=(0, 8))
+            self.status_toggles[status] = toggle
+        self.type_var = tk.StringVar(value=ALL_TYPES)
+        self.type_combo = ttk.Combobox(
+            bar, textvariable=self.type_var, state="readonly", width=16, values=[ALL_TYPES]
+        )
+        self.type_combo.grid(row=0, column=3, padx=(4, 12))
+        self.type_combo.bind("<<ComboboxSelected>>", lambda _e: self.apply_filters())
+        self.count = tk.StringVar()
+        ttk.Label(bar, textvariable=self.count, foreground="#5f6b7a").grid(row=0, column=4)
+        self._update_counts()
+
+    def _update_counts(self):
+        counts = status_counts(self.all_rows)
+        for status, toggle in self.status_toggles.items():
+            toggle.configure(text=f"{STATUS_LABELS[status]} ({counts[status]})")
+
+    def focus_search(self, _event=None):
+        self.search_entry.focus_set()
+        self.search_entry.select_range(0, "end")
+        return "break"
+
+    def clear_search(self):
+        self.search.set("")
+        self.apply_filters()
+        return "break"
+
+    def schedule_filter(self, *_):
+        if self._filter_job is not None:
+            self.after_cancel(self._filter_job)
+        self._filter_job = self.after(150, self.apply_filters)
+
+    def reset_filters(self):
+        for status, var in self.status_vars.items():
+            var.set(status in DEFAULT_STATUSES)
+        self.type_var.set(ALL_TYPES)
+        self.search.set("")
+
+    def set_rows(self, rows):
+        """Replace the table content; an empty list clears it and its counts."""
+        self.all_rows = list(rows)
+        self._update_counts()
+        types = categories(self.all_rows)
+        self.type_combo.configure(values=types)
+        if self.type_var.get() not in types:
+            self.type_var.set(ALL_TYPES)
+        self.apply_filters()
+
+    def apply_filters(self):
+        if self._filter_job is not None:
+            self.after_cancel(self._filter_job)
+            self._filter_job = None
+        statuses = {s for s, var in self.status_vars.items() if var.get()}
+        filtered = filter_rows(self.all_rows, self.search.get(), statuses, self.type_var.get())
+        self.tree.delete(*self.tree.get_children())
+        self.rows.clear()
+        for row in visible_rows(self.all_rows, filtered):
+            self.rows[self.tree.insert("", "end", values=row.values, tags=(row.status,))] = row
+        self.count.set(count_label(len(filtered), len(self.all_rows)))
 
     def close(self):
         if self.busy:
@@ -151,8 +255,7 @@ class Application(ttk.Frame):
         self.plan = None
         self.report_target = None
         self.last_error = ""
-        self.tree.delete(*self.tree.get_children())
-        self.rows.clear()
+        self.set_rows([])
         self.summary.set("Preview Changes to compare the selected folders.")
         self.set_detail("")
         self.status.set("Folders changed — click Preview Changes to refresh the results.")
@@ -283,8 +386,7 @@ class Application(ttk.Frame):
                 )
         elif action == "apply":
             self.plan = None
-            self.tree.delete(*self.tree.get_children())
-            self.rows.clear()
+            self.set_rows([])
             self.last_error = ""
             self.undo_result = result
             self.report_target = result
@@ -309,8 +411,7 @@ class Application(ttk.Frame):
             self.plan = None
             self.last_error = ""
             self.report_target = result
-            self.tree.delete(*self.tree.get_children())
-            self.rows.clear()
+            self.set_rows([])
             self.summary.set(f"Restored {len(result.changed_files)} Master file(s).")
             self.status.set("Undo complete. Click Preview Changes to compare again.")
             self.set_detail(
@@ -334,27 +435,8 @@ class Application(ttk.Frame):
         )
 
     def display_plan(self):
-        self.tree.delete(*self.tree.get_children())
-        self.rows.clear()
-        order = {"CONFLICT": 0, "UNSUPPORTED": 1, "ADD": 2}
-        visible = (record for record in self.plan.records if record.Action in order)
-        for record in sorted(visible, key=lambda r: order[r.Action]):
-            row = self.tree.insert(
-                "",
-                "end",
-                values=(record.Category, record.ObjectPath, record.Action, record.Reason),
-                tags=(record.Action,),
-            )
-            self.rows[row] = (
-                f"{record.ObjectPath}\n{record.Reason}\nSource: {record.SourceFile}\n"
-                f"Target: {record.TargetFile}\nDependencies: {', '.join(record.Dependencies)}"
-            )
-        for error in self.plan.errors:
-            row = self.tree.insert("", "end", values=("Input", "", "ERROR", error), tags=("ERROR",))
-            self.rows[row] = error
-        for warning in self.plan.warnings:
-            row = self.tree.insert("", "end", values=("Connectivity", "", "WARNING", warning))
-            self.rows[row] = warning
+        self.reset_filters()
+        self.set_rows(rows_for(self.plan))
         s = self.plan.summary
         self.summary.set(
             f"New Types: {s['DataType']}    Interfaces: {s['Interface']}    Ports: {s['Port']}    "
@@ -386,7 +468,8 @@ class Application(ttk.Frame):
     def show_detail(self, _event=None):
         selected = self.tree.selection()
         if selected:
-            self.set_detail(self.rows.get(selected[0], ""))
+            row = self.rows.get(selected[0])
+            self.set_detail(row.detail if row else "")
 
 
 def launch():
