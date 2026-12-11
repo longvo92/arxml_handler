@@ -385,3 +385,11 @@ def test_gui_summary_detail_copy_and_help(inputs, app):
     title, text = messages[-1][:2]
     assert title == "About AUTOSAR S/R Incremental Patcher"
     assert "XSD" in text and "Undo" in text and "-word" in text
+
+
+def test_gui_horizontal_scrollbar_only_when_needed(app):
+    application, _ = app
+    application._set_horizontal("0.0", "1.0")
+    assert not application.horizontal.grid_info()
+    application._set_horizontal("0.0", "0.5")
+    assert application.horizontal.grid_info()

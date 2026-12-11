@@ -136,7 +136,8 @@ class Application(ttk.Frame):
         horizontal = ttk.Scrollbar(table, orient="horizontal", command=self.tree.xview)
         vertical.grid(row=0, column=1, sticky="ns")
         horizontal.grid(row=1, column=0, sticky="ew")
-        self.tree.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+        self.horizontal = horizontal
+        self.tree.configure(yscrollcommand=vertical.set, xscrollcommand=self._set_horizontal)
         for status, color in [
             ("ADD", "#15633d"),
             ("CONFLICT", "#b42318"),
@@ -184,10 +185,10 @@ class Application(ttk.Frame):
         self.root.bind("<Control-f>", self.focus_search)
         ttk.Label(
             bar,
-            text='Search type, object, reason…  (-word excludes, "…" phrase)',
+            text="Search type, object, reason…",
             foreground="#5f6b7a",
         ).grid(row=1, column=1, sticky="w")
-        toggles = ttk.Frame(bar)
+        self.toggle_frame = toggles = ttk.Frame(bar)
         toggles.grid(row=0, column=2, padx=(12, 0))
         self.status_vars = {
             status: tk.BooleanVar(value=status in DEFAULT_STATUSES) for status in TOGGLE_STATUSES
@@ -208,6 +209,28 @@ class Application(ttk.Frame):
         self.count = tk.StringVar()
         ttk.Label(bar, textvariable=self.count, foreground="#5f6b7a").grid(row=0, column=4)
         self._update_counts()
+        bar.bind("<Configure>", self._wrap_filter_bar)
+
+    def _wrap_filter_bar(self, event):
+        """Move the status boxes to their own line when the window is too narrow for one row."""
+        others = sum(
+            child.winfo_reqwidth()
+            for child in event.widget.grid_slaves(row=0)
+            if child not in (self.search_entry, self.toggle_frame)
+        )
+        wrap = event.widget.winfo_width() < others + self.toggle_frame.winfo_reqwidth() + 300
+        if wrap:
+            self.toggle_frame.grid(row=2, column=0, columnspan=5, sticky="w", padx=0, pady=(4, 0))
+        else:
+            self.toggle_frame.grid(row=0, column=2, columnspan=1, padx=(12, 0), pady=0)
+
+    def _set_horizontal(self, first, last):
+        # Show the horizontal scrollbar only when the columns do not fit.
+        self.horizontal.set(first, last)
+        if float(first) <= 0 and float(last) >= 1:
+            self.horizontal.grid_remove()
+        else:
+            self.horizontal.grid()
 
     def _update_counts(self):
         counts = status_counts(self.all_rows)
