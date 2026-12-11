@@ -393,3 +393,23 @@ def test_gui_horizontal_scrollbar_only_when_needed(app):
     assert not application.horizontal.grid_info()
     application._set_horizontal("0.0", "0.5")
     assert application.horizontal.grid_info()
+
+
+def test_gui_failed_scan_clears_previous_rows(inputs, app, monkeypatch):
+    master, source, _ = inputs(source_elements=element())
+    application, messages = app
+    scanned(application, master, source)
+    assert statuses(application) == ["ADD"]
+
+    def fail(*_args):
+        raise OSError("File changed during scan")
+
+    monkeypatch.setattr(gui, "scan", fail)
+    application.scan_button.invoke()
+    settle(application)
+    assert messages[-1][0] == "Could not preview changes"
+    assert not application.tree.get_children()
+    assert application.count.get() == ""
+    assert application.status_toggles["ADD"]["text"] == "Add (0)"
+    assert "1 data element" not in application.summary.get()
+    assert "File changed during scan" in application.detail.get("1.0", "end")

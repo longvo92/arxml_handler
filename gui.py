@@ -436,6 +436,10 @@ class Application(ttk.Frame):
                     self.undo_result = result
             if action in {"apply", "revert"}:
                 self.plan = None
+            if action in {"scan", "apply", "revert"}:
+                # The previous plan's rows and counts no longer describe Master.
+                self.set_rows([])
+                self.summary.set("Preview Changes to compare the selected folders.")
             self.last_error = error
             title = {
                 "scan": "Could not preview changes",

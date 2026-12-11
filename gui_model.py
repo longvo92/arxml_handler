@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field, replace
 
 # Default table order: blockers first, then additions, then items already in Master.
@@ -76,10 +77,15 @@ class Row:
                 self.object_path,
                 self.status,
                 self.reason,
-                self.source_file,
-                self.target_file,
+                # File names only: folder names would match (or exclude) every record.
+                _file_name(self.source_file),
+                _file_name(self.target_file),
             ]
         ).lower()
+
+
+def _file_name(path: str) -> str:
+    return re.split(r"[\\/]", path)[-1]
 
 
 NO_MATCH = Row("", "", "INFO", "No items match the current filter", message=True)

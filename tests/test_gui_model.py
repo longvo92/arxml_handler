@@ -168,3 +168,14 @@ def test_short_path():
     assert short_path("/Pkg/Value") == "/Pkg/Value"
     assert short_path("") == ""
     assert Row("T", "/A/B/C/D", "ADD", "").display_object == "…/C/D"
+
+
+def test_search_ignores_folder_part_of_file_paths():
+    row = Row(
+        "Port", "/Pkg/Swc/P", "ADD", "r", r"C:\Workspace\old\src.arxml", "/home/old/dst.arxml"
+    )
+    rows = [row, Row("Input", "", "ERROR", "boom", message=True)]
+    assert filter_rows(rows, "workspace", DEFAULT_STATUSES, None) == []
+    assert filter_rows(rows, "-old", DEFAULT_STATUSES, None) == rows
+    assert filter_rows(rows, "src.arxml", DEFAULT_STATUSES, None) == [row]
+    assert filter_rows(rows, "dst.arxml", DEFAULT_STATUSES, None) == [row]
